@@ -1,5 +1,7 @@
-# Rust build output (users build locally with `cargo build --release`)
+# Rust build output & local installer files (users build and run mdown.exe directly)
 /target/
+/dist/
+/installer/
 **/*.rs.bk
 *.pdb
 

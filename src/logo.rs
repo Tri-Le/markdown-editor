@@ -2,22 +2,22 @@ use eframe::egui::{self, Color32, CornerRadius, Pos2, Sense, Shape, Stroke, Stro
 use std::path::Path;
 
 /// Canonical 512x512 coordinate space for the MDown logo:
-/// White background, uppercase black 'M', with a downward-pointing arrow
-/// and two small side barbs at the foot of the final (right) stroke.
+/// White background, uppercase black 'M', with the middle 'V' detached by
+/// two thin white vertical stripes to form a downward-pointing arrow.
 const DESIGN_SIZE: f32 = 512.0;
 
-/// Exact 5 convex polygon pieces forming the uppercase 'M' with downward arrow.
+/// Convex polygon pieces forming the uppercase 'M' with detached downward V-arrow.
 const LOGO_POLYGONS: &[&[(f32, f32)]] = &[
-    // 1. Left vertical stem
-    &[(92.0, 98.0), (146.0, 98.0), (146.0, 412.0), (92.0, 412.0)],
-    // 2. Left diagonal stroke (slight internal overlap prevents AA hairline seams)
-    &[(144.0, 98.0), (245.0, 238.0), (245.0, 330.0), (144.0, 190.0)],
-    // 3. Right diagonal stroke
-    &[(243.0, 238.0), (344.0, 98.0), (344.0, 190.0), (243.0, 330.0)],
-    // 4. Right vertical stem (stops where the downward arrowhead begins)
-    &[(342.0, 98.0), (396.0, 98.0), (396.0, 352.0), (342.0, 352.0)],
-    // 5. Downward-pointing arrowhead with two small side barbs at foot of last stroke
-    &[(314.0, 350.0), (424.0, 350.0), (369.0, 416.0)],
+    // 1. Left vertical leg of M
+    &[(84.0, 96.0), (146.0, 96.0), (146.0, 416.0), (84.0, 416.0)],
+    // 2. Left diagonal arm of detached center V-arrow (separated by 15px thin white vertical stripe)
+    &[(161.0, 96.0), (256.0, 260.0), (256.0, 378.0), (161.0, 214.0)],
+    // 3. Right diagonal arm of detached center V-arrow
+    &[(256.0, 260.0), (351.0, 96.0), (351.0, 214.0), (256.0, 378.0)],
+    // 4. Inner center seam patch (stays strictly inside the V so the apex stays razor-sharp)
+    &[(255.0, 262.0), (257.0, 262.0), (257.0, 374.0), (255.0, 374.0)],
+    // 5. Right vertical leg of M (separated by 15px thin white vertical stripe)
+    &[(366.0, 96.0), (428.0, 96.0), (428.0, 416.0), (366.0, 416.0)],
 ];
 
 /// Point-in-convex-polygon test (clockwise winding in screen coordinates: +X right, +Y down).
@@ -145,7 +145,94 @@ pub fn paint_logo(ui: &mut egui::Ui, size: f32) -> egui::Response {
     response
 }
 
-/// Exports high-resolution PNG and Windows ICO logo files into `assets/`.
+/// Encodes a standards-compliant multi-resolution Windows ICO (16..256 px).
+/// Sizes < 256 use 32-bit BGRA DIB + AND mask; 256 px uses embedded PNG.
+fn encode_multi_ico(sizes: &[u32]) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    let mut payloads: Vec<(u32, Vec<u8>)> = Vec::with_capacity(sizes.len());
+
+    for &size in sizes {
+        let rgba = render_rgba(size, 0.125);
+        if size >= 256 {
+            let mut png_bytes = Vec::new();
+            let encoder = image::codecs::png::PngEncoder::new(&mut png_bytes);
+            use image::ImageEncoder;
+            encoder.write_image(&rgba, size, size, image::ExtendedColorType::Rgba8)?;
+            payloads.push((size, png_bytes));
+        } else {
+            let and_row_stride = ((size + 31) / 32) * 4;
+            let xor_bytes = size * size * 4;
+            let and_bytes = and_row_stride * size;
+            let mut dib = Vec::with_capacity((40 + xor_bytes + and_bytes) as usize);
+
+            // BITMAPINFOHEADER (40 bytes)
+            dib.extend_from_slice(&40u32.to_le_bytes()); // biSize
+            dib.extend_from_slice(&(size as i32).to_le_bytes()); // biWidth
+            dib.extend_from_slice(&((size * 2) as i32).to_le_bytes()); // biHeight (XOR + AND)
+            dib.extend_from_slice(&1u16.to_le_bytes()); // biPlanes
+            dib.extend_from_slice(&32u16.to_le_bytes()); // biBitCount
+            dib.extend_from_slice(&0u32.to_le_bytes()); // biCompression (BI_RGB)
+            dib.extend_from_slice(&(xor_bytes + and_bytes).to_le_bytes()); // biSizeImage
+            dib.extend_from_slice(&0i32.to_le_bytes()); // biXPelsPerMeter
+            dib.extend_from_slice(&0i32.to_le_bytes()); // biYPelsPerMeter
+            dib.extend_from_slice(&0u32.to_le_bytes()); // biClrUsed
+            dib.extend_from_slice(&0u32.to_le_bytes()); // biClrImportant
+
+            // XOR bitmap (bottom-up BGRA)
+            for y in (0..size).rev() {
+                for x in 0..size {
+                    let idx = ((y * size + x) * 4) as usize;
+                    dib.push(rgba[idx + 2]); // B
+                    dib.push(rgba[idx + 1]); // G
+                    dib.push(rgba[idx]); // R
+                    dib.push(rgba[idx + 3]); // A
+                }
+            }
+
+            // AND mask (bottom-up, 1 bpp, 4-byte aligned rows)
+            for y in (0..size).rev() {
+                let mut row = vec![0u8; and_row_stride as usize];
+                for x in 0..size {
+                    let alpha = rgba[((y * size + x) * 4 + 3) as usize];
+                    if alpha == 0 {
+                        row[(x / 8) as usize] |= 1 << (7 - (x % 8));
+                    }
+                }
+                dib.extend_from_slice(&row);
+            }
+
+            payloads.push((size, dib));
+        }
+    }
+
+    let count = payloads.len() as u16;
+    let mut ico = Vec::new();
+    // ICONDIR header (6 bytes)
+    ico.extend_from_slice(&0u16.to_le_bytes());
+    ico.extend_from_slice(&1u16.to_le_bytes());
+    ico.extend_from_slice(&count.to_le_bytes());
+
+    let mut offset = 6u32 + (count as u32) * 16u32;
+    for (size, data) in &payloads {
+        let dim = if *size >= 256 { 0u8 } else { *size as u8 };
+        ico.push(dim); // bWidth
+        ico.push(dim); // bHeight
+        ico.push(0); // bColorCount
+        ico.push(0); // bReserved
+        ico.extend_from_slice(&1u16.to_le_bytes()); // wPlanes
+        ico.extend_from_slice(&32u16.to_le_bytes()); // wBitCount
+        ico.extend_from_slice(&(data.len() as u32).to_le_bytes()); // dwBytesInRes
+        ico.extend_from_slice(&offset.to_le_bytes()); // dwImageOffset
+        offset += data.len() as u32;
+    }
+
+    for (_, data) in payloads {
+        ico.extend_from_slice(&data);
+    }
+
+    Ok(ico)
+}
+
+/// Exports high-resolution PNG and multi-size Windows ICO logo files into `assets/`.
 pub fn export_assets(assets_dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
     std::fs::create_dir_all(assets_dir)?;
 
@@ -156,12 +243,9 @@ pub fn export_assets(assets_dir: &Path) -> Result<(), Box<dyn std::error::Error>
         .ok_or("Failed to construct RGBA image")?;
     png_img.save(assets_dir.join("logo.png"))?;
 
-    // 256x256 Windows ICO
-    let ico_size = 256u32;
-    let ico_rgba = render_rgba(ico_size, 0.125);
-    let ico_img = image::RgbaImage::from_raw(ico_size, ico_size, ico_rgba)
-        .ok_or("Failed to construct ICO image")?;
-    ico_img.save_with_format(assets_dir.join("icon.ico"), image::ImageFormat::Ico)?;
+    // Multi-resolution Windows ICO (16, 24, 32, 48, 64, 256 px)
+    let ico_bytes = encode_multi_ico(&[16, 24, 32, 48, 64, 256])?;
+    std::fs::write(assets_dir.join("icon.ico"), ico_bytes)?;
 
     Ok(())
 }
@@ -171,7 +255,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn logo_raster_contains_white_bg_and_black_m_with_arrow() {
+    fn logo_raster_contains_white_bg_and_black_m_with_detached_v_arrow() {
         let size = 128u32;
         let rgba = render_rgba(size, 0.125);
         assert_eq!(rgba.len(), (size * size * 4) as usize);
@@ -180,12 +264,20 @@ mod tests {
         let bg_idx = ((10 * size + 64) * 4) as usize;
         assert_eq!(&rgba[bg_idx..bg_idx + 4], &[255, 255, 255, 255]);
 
-        // Left vertical stem of M (x ~ 119/512 * 128 = 30, y ~ 256/512 * 128 = 64) should be black
-        let stem_idx = ((64 * size + 30) * 4) as usize;
+        // Left vertical leg of M (x ~ 116/512 * 128 = 29, y ~ 256/512 * 128 = 64) should be black
+        let stem_idx = ((64 * size + 29) * 4) as usize;
         assert_eq!(&rgba[stem_idx..stem_idx + 4], &[0, 0, 0, 255]);
 
-        // Arrowhead center (x ~ 369/512 * 128 = 92, y ~ 375/512 * 128 = 94) should be black
-        let arrow_idx = ((94 * size + 92) * 4) as usize;
+        // Left thin white vertical stripe (x ~ 153/512 * 128 = 38, y ~ 156/512 * 128 = 39) should be white
+        let stripe_idx = ((39 * size + 38) * 4) as usize;
+        assert_eq!(&rgba[stripe_idx..stripe_idx + 4], &[255, 255, 255, 255]);
+
+        // Center downward V-arrow body (x = 64, y ~ 312/512 * 128 = 78) should be black
+        let arrow_idx = ((78 * size + 64) * 4) as usize;
         assert_eq!(&rgba[arrow_idx..arrow_idx + 4], &[0, 0, 0, 255]);
+
+        // Right vertical leg of M (x ~ 396/512 * 128 = 99, y = 64) should be black
+        let right_idx = ((64 * size + 99) * 4) as usize;
+        assert_eq!(&rgba[right_idx..right_idx + 4], &[0, 0, 0, 255]);
     }
 }
