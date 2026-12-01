@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <!-- Pure white background -->
+  <rect x="0" y="0" width="512" height="512" rx="64" ry="64" fill="#FFFFFF" />
+  <!-- Uppercase black M with downward arrow and two small side barbs at the foot of the final stroke -->
+  <path
+    d="M 92 98
+       L 146 98
+       L 244 238
+       L 342 98
+       L 396 98
+       L 396 350
+       L 424 350
+       L 369 416
+       L 314 350
+       L 342 350
+       L 342 190
+       L 244 330
+       L 146 190
+       L 146 412
+       L 92 412
+       Z"
+    fill="#000000"
+  />
+</svg>

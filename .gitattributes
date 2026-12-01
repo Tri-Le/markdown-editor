@@ -1,0 +1,9 @@
+# Normalize text files to LF in the repository
+* text=auto eol=lf
+
+# Windows resource script
+*.rc text eol=crlf
+
+# Binary assets
+*.png binary
+*.ico binary

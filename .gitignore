@@ -1,0 +1,13 @@
+# Rust build output (users build locally with `cargo build --release`)
+/target/
+**/*.rs.bk
+*.pdb
+
+# Editor / OS files
+.vscode/
+.idea/
+*.swp
+*~
+.DS_Store
+Thumbs.db
+desktop.ini

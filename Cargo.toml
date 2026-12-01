@@ -1,0 +1,18 @@
+[package]
+name = "mdown"
+version = "0.1.0"
+edition = "2024"
+description = "Ứng dụng chỉnh sửa và xem file Markdown viết bằng Rust với 3 chế độ: Editor, Split View và View Only"
+
+[dependencies]
+eframe = { version = "0.31", default-features = true }
+egui = "0.31"
+pulldown-cmark = "0.13"
+rfd = "0.15"
+syntect = { version = "5.2", default-features = false, features = ["default-fancy"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "ico"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = true
